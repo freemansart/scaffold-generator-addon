@@ -733,6 +733,50 @@ class SCAFFOLD_OT_export_last_obj(bpy.types.Operator):
             except Exception:
                 return False
 
+    def duplicate_for_export(self, collection, source_objs):
+        duplicates = []
+        for src in source_objs:
+            dup = src.copy()
+            if src.data:
+                dup.data = src.data.copy()
+            dup.matrix_world = src.matrix_world.copy()
+            collection.objects.link(dup)
+            duplicates.append(dup)
+        return duplicates
+
+    def build_joined_export_object(self, context, source_objs):
+        temp_coll = bpy.data.collections.new("_SCAFFOLD_TEMP_EXPORT")
+        context.scene.collection.children.link(temp_coll)
+
+        duplicates = self.duplicate_for_export(temp_coll, source_objs)
+        if not duplicates:
+            return temp_coll, None
+
+        view_layer = context.view_layer
+
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in duplicates:
+            obj.select_set(True)
+        view_layer.objects.active = duplicates[0]
+
+        # Convert all supported object types to mesh before join.
+        bpy.ops.object.convert(target='MESH')
+
+        converted = [obj for obj in duplicates if obj.name in bpy.data.objects and obj.type == 'MESH']
+        if not converted:
+            return temp_coll, None
+
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in converted:
+            obj.select_set(True)
+        view_layer.objects.active = converted[0]
+
+        if len(converted) > 1:
+            bpy.ops.object.join()
+
+        joined_obj = view_layer.objects.active
+        return temp_coll, joined_obj
+
     def invoke(self, context, event):
         gens = get_generation_collections()
         default_name = gens[-1].name if gens else "scaffold_tower"
@@ -760,18 +804,32 @@ class SCAFFOLD_OT_export_last_obj(bpy.types.Operator):
         view_layer = context.view_layer
         prev_selected = list(context.selected_objects)
         prev_active = view_layer.objects.active
+        temp_coll = None
 
         try:
+            if context.mode != 'OBJECT':
+                try:
+                    bpy.ops.object.mode_set(mode='OBJECT')
+                except Exception:
+                    pass
+
+            temp_coll, joined_obj = self.build_joined_export_object(context, source_objs)
+            if not joined_obj:
+                self.report({'ERROR'}, f"Could not build joined mesh for export: {last.name}")
+                return {'CANCELLED'}
+
             bpy.ops.object.select_all(action='DESELECT')
-            for obj in source_objs:
-                obj.select_set(True)
-            view_layer.objects.active = source_objs[0]
+            joined_obj.select_set(True)
+            view_layer.objects.active = joined_obj
 
             exported = self.export_selected_obj(export_path)
             if not exported:
                 self.report({'ERROR'}, "OBJ exporter is not available in this Blender build")
                 return {'CANCELLED'}
         finally:
+            if temp_coll and temp_coll.name in bpy.data.collections:
+                remove_collection_hierarchy(temp_coll)
+
             bpy.ops.object.select_all(action='DESELECT')
             for obj in prev_selected:
                 if obj and obj.name in bpy.data.objects:
