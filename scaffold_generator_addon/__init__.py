@@ -174,11 +174,6 @@ def load_quality_object(base_name, asset_quality):
     if obj:
         return obj, requested_name
 
-    if asset_quality == 'LOW':
-        fallback = load_object(base_name)
-        if fallback:
-            return fallback, base_name
-
     return None, requested_name
 
 
